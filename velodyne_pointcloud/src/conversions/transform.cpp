@@ -120,8 +120,24 @@ Transform::Transform(const rclcpp::NodeOptions & options)
   // advertise output point cloud (before subscribing to input data)
   output_ = this->create_publisher<sensor_msgs::msg::PointCloud2>("velodyne_points", 10);
 
+  // Let a deployment override this subscription's QoS from parameters. The depth of this
+  // queue is a latency budget, not just a safety margin: when decode cannot sustain the
+  // sensor's scan rate -- a 32C on an arm64 SoC saturates a core at ~8.8 of 10 Hz -- a
+  // KEEP_LAST(10) queue fills once and, at a standing deficit, never drains again. Every
+  // cloud published is then a full queue-depth old (1.18 s measured) while still arriving
+  // at ~8.8 Hz, which breaks any consumer pairing clouds with an IMU; GLIM warns past a
+  // fixed 1.0 s points-to-IMU difference. Depth 1 spends the deficit on the backlog
+  // instead of on freshness: same ~8.8 Hz out, always the newest scan (0.27 s measured,
+  // isolated in an A/B where queue depth was the only variable).
+  //
+  // Defaults are untouched, so this is inert until something sets
+  // qos_overrides./velodyne_packets.subscription.depth (or .reliability, or .history).
+  rclcpp::SubscriptionOptions scan_options;
+  scan_options.qos_overriding_options = rclcpp::QosOverridingOptions::with_default_policies();
+
   velodyne_scan_ = this->create_subscription<velodyne_msgs::msg::VelodyneScan>(
-    "velodyne_packets", 10, std::bind(&Transform::processScan, this, std::placeholders::_1));
+    "velodyne_packets", rclcpp::QoS(10),
+    std::bind(&Transform::processScan, this, std::placeholders::_1), scan_options);
 
   // Diagnostics
   diagnostics_.setHardwareID("Velodyne Transform");
